@@ -431,6 +431,46 @@ namespace r300 {
         return send("ai_set", "{\"on\":" + (on ? 1 : 0) + "}")
     }
 
+    // ai_ask's text cap, in BYTES, mirroring R300's kMaxAskBytes. The transport is the server's
+    // wake-word channel: the 2026-09-24 measurement carried 19 bytes and refused 22, so R300
+    // refuses past 20 locally rather than let an accepted request end in silence.
+    export const ASK_MAX_BYTES = 20
+
+    // The exact rule R300 applies to ai_ask's q: 1..ASK_MAX_BYTES bytes of printable ASCII, with
+    // no quote and no backslash. Enforcing it here only makes the refusal visible sooner; it
+    // never changes which texts R300 would accept.
+    export function isAskText(q: string): boolean {
+        const n = r300.utf8Bytes(q)
+        if (n < 1 || n > ASK_MAX_BYTES) return false
+        for (let i = 0; i < q.length; i++) {
+            const c = q.charCodeAt(i)
+            if (c < 0x20 || c > 0x7e || c == 34 || c == 92) return false
+        }
+        return true
+    }
+
+    /**
+     * Put a phrase into the AI conversation as if the student had said it. R300 treats the text as
+     * the student's turn and the server answers with speech; nothing comes back here.
+     *
+     * q is 1..20 BYTES of printable ASCII, with no quote and no backslash — R300's own rule, the
+     * wake-word channel being the transport. Anything else is refused locally as "badarg" before
+     * anything goes out; the student-facing block shows 20 on the LED.
+     * "ok" means R300 accepted the text into the turn, not that it has answered. There is no
+     * second-stage reply and no text back. Accepted from idle (R300 opens the session itself) and
+     * from listening. "badarg" also covers the states that cannot take a turn: speaking,
+     * connecting, activating, WiFi setup, the audio test, limited charging, or a dance owning the
+     * audio. A refusal is cached against (id, op), so a retry needs a fresh request — every block
+     * call makes one. "noop" means this R300's firmware predates ai_ask.
+     */
+    //% blockId=r300_ai_ask_raw block="ask the AI %q"
+    //% blockHidden=true
+    //% weight=90
+    export function askAi(q: string): string {
+        if (!isAskText(q)) return keepReply("badarg")
+        return send("ai_ask", "{\"q\":\"" + escapeJson(q) + "\"}")
+    }
+
     /**
      * Play one of the robot's three songs by number: 0 = ActiveSummer, 1 = CosmicFluff, 2 = Fever.
      * "ok" means R300 accepted the request, not that anything is audible yet.
@@ -856,6 +896,44 @@ namespace r300_ai {
     //% group="Conversation"
     export function stopConversation(): void {
         r300.ai(false)
+    }
+
+    /**
+     * Say a phrase or ask a question, and let the AI answer OUT LOUD. R300 puts the text into the
+     * conversation as if the student had spoken it, so the reply comes through the speaker. The
+     * answer is not returned here — this block has no result.
+     *
+     * ⚠️ Keep it to 20 BYTES of plain ASCII — letters, digits, spaces and ordinary punctuation.
+     * A quote or a backslash is refused, and so is anything accented or non-English. A longer
+     * text flashes 20 on the LED and nothing is sent. Twenty is the wake-word channel's measured
+     * ceiling, not a choice: R300 refuses past it so a request cannot be accepted and then stay
+     * silent.
+     * ⚠️ R300 must be idle (this block opens the conversation itself) or already listening. While
+     * it is speaking, connecting, starting up, setting up WiFi, in the audio test, on limited
+     * charging, or dancing, it answers "badarg" and nothing is said — "the last command was
+     * accepted" is the block that tells you.
+     * ⚠️ "ok" means R300 took the text into the turn, not that it has answered. The reply is
+     * spoken only; there is no text result and no "finished speaking" reply. "noop" means this
+     * R300's firmware predates the op.
+     */
+    //% blockId=r300_ai_ask block="ask the AI %question (max 20 bytes)"
+    //% weight=95
+    //% group="Conversation"
+    //% question.defl="What can you do?"
+    export function ask(question: string): void {
+        if (refuseAsk(question)) return
+        r300.askAi(question)
+    }
+
+    // A text field has no byte limit in the editor (only numeric fields get min/max), so the cap
+    // has to be the block label plus this flash — the same shape as the detection target's 32.
+    function refuseAsk(q: string): boolean {
+        if (r300.isAskText(q)) return false
+        r300.setLastReply("badarg")
+        basic.showNumber(r300.ASK_MAX_BYTES)
+        basic.pause(1000)
+        basic.clearScreen()
+        return true
     }
 
 

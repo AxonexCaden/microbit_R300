@@ -1,12 +1,17 @@
 // walk_to_object.ts — drive at a named object: step forward while it is centred, turn while it
 // sits at an edge, and sweep the room while it is out of frame.
 //
-// The camera answers yes/no and nothing else, so this asks THREE questions about the same object,
-// one per region of the frame. Each is an ordinary "look for" pair — the object is just a phrase
-// the vision model can answer about, and the region is written into it. A yes at the right edge
-// means turn right, a yes at the left edge means turn left, a yes in the middle means the object
-// is in frame and roughly centred, so step forward. No to all three means it is not in the frame
-// at all, so take one search step and look again.
+// The camera answers yes/no and nothing else, so this asks three REGION questions about the same
+// object, one per part of the frame. Each is an ordinary "look for" pair — the object is just a
+// phrase the vision model can answer about, and the region is written into it. A yes at the right
+// edge means turn right, a yes at the left edge means turn left, a yes in the middle means the
+// object is in frame and roughly centred. No to all three means it is not in the frame at all, so
+// take one search step and look again.
+//
+// ARRIVAL: once the object is centred, one more question asks whether part of it is outside the
+// photo ("... is cut off by the frame"). Yes means it is close enough, so the loop stops and shows
+// a tick. Asking it only when centred is what makes "cut off" mean CLOSE rather than merely
+// "standing at the side of the frame".
 //
 //   A   — start walking (waits for the R300 link first; pressing early is fine)
 //   B   — stop: ends after the look it is in the middle of
@@ -29,10 +34,10 @@
 // Shorten the suffix instead of the object: "... at right edge" is 14 bytes, leaving room for 18.
 //
 // ⚠️ Every look is a photo and a vision call: a few seconds each (3-6 typical, 20 worst) and they
-// run ONE AT A TIME. The chain stops at the first yes and the in-frame question comes first, so the
-// usual decision — the object is in sight — is ONE look: GAP_MS plus the answer, then a full
-// FORWARD_SECONDS of driving. Only a turn, or an object that has gone, pays for two or three looks
-// — and an unanswered look now costs the result block's full 20 s, so a lost object is slow.
+// run ONE AT A TIME. The in-frame question is asked first so a turn or a search costs one look;
+// a forward decision costs TWO, because the arrival question follows the centred one. That is the
+// price of knowing when to stop. An unanswered look costs the result block's full 20 s, so a lost
+// object is slow.
 // The robot is stopped while it looks, because the photo is taken whenever R300 gets round to it,
 // not when the block is called. ⚠️ Those rests are what keep the board alive — see GAP_MS before
 // shortening them.
@@ -40,10 +45,12 @@
 // ⚠️ A miss and a "no" are the same answer to the waiting block, so a hedged or silent vision reply
 // is read as "not in the frame" and the robot sweeps. That is the safe reading, not a fast one.
 //
-// ⚠️ THERE IS NO ARRIVAL CONDITION. Nothing here knows how far away the object is, so once it is
-// close the loop keeps nudging — and once the object drops out of frame from below, the search step
-// turns the robot away from it. Give the loop a stop rule (a count of centred looks, or a number of
-// forward steps) before this is pointed at anything it could drive into.
+// ⚠️ THE ARRIVAL CONDITION IS A VISUAL PROXY, NOT A DISTANCE. "Cut off by the frame" is the
+// close-object cue, but the vision model may also say yes when the object merely touches a side,
+// or when the bottom of a floor-standing object is outside the photo at moderate range. If it
+// stops too early or too late, change ARRIVED below (e.g. "... fills the frame") or use a
+// rangefinder, which measures the distance directly. Until it stops, the loop still has no idea
+// how far away the object is.
 //
 // No AI conversation is needed: the vision endpoint is baked into R300 at boot, so this works on a
 // robot straight from power-up. Not part of the extension — add it to pxt.json's testFiles (one
@@ -57,6 +64,9 @@ const TARGET = "bottle"
 const AT_RIGHT = TARGET + " touches right frame edge"    // 31 bytes with "bottle"
 const AT_LEFT = TARGET + " touches left frame edge"      // 30 bytes
 const CENTRED = TARGET + " in the middle"                // 20 bytes
+// Arrival: part of the object is outside the photo, which is what "close" looks like. The suffix
+// is 24 bytes, inside the budget the right-edge question already sets.
+const ARRIVED = TARGET + " is cut off by the frame"      // 30 bytes with "bottle"
 
 // The four directions as names. Every move below is one of the extension's own blocks — "move
 // forward" / "move backward" / "move left" / "move right" — because the raw "drive rot … fwd …"
@@ -108,6 +118,17 @@ input.onButtonPressed(Button.AB, function () {
     basic.clearScreen()              // blank the arrow too: a stopped robot must not claim a direction
 })
 
+// The object is close enough. Stop the wheels, show a tick, and leave the loop through its
+// caller; `walking` is cleared here so the A handler's reset and any B press agree.
+function arrived() {
+    walking = false
+    r300_movement.stop()
+    basic.clearScreen()
+    basic.showIcon(IconNames.Yes)
+    basic.pause(1000)
+    basic.clearScreen()
+}
+
 function walkToObject() {
     while (walking) {
         r300_movement.stop()            // stop to look: the photo is taken while R300 serves the look
@@ -120,6 +141,12 @@ function walkToObject() {
         // them. The chain stops at the first yes, so only a turn or a lost object pays more.
         let dir = DIR_RIGHT              // nothing in frame -> sweep right for it
         if (sees(CENTRED)) {
+            // Centred AND partly outside the photo: close enough to stop. Asking arrival only
+            // here is what keeps "cut off" from meaning "at the side of the frame".
+            if (sees(ARRIVED)) {
+                arrived()
+                return
+            }
             dir = DIR_FORWARD            // in frame, away from both edges -> keep driving at it
         } else if (sees(AT_RIGHT)) {
             dir = DIR_RIGHT              // at the right edge -> turn right, back towards the middle
