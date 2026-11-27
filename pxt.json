@@ -1,6 +1,6 @@
 {
     "name": "r300",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Talk to the R300 companion robot over the P0/P1 UART link",
     "dependencies": {
         "core": "*",
