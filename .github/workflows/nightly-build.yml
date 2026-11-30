@@ -1,14 +1,21 @@
 name: Nightly build
 
 # 03:00 HKT = 19:00 UTC. GitHub cron is UTC-only and Hong Kong has no DST.
+# Read the cron as "once a night", not "at 03:00": the shared scheduler can fire it hours
+# late (r300-motor-code lands 23:57–04:10 UTC ≈ 08:00–12:10 HKT every night).
 # The cron fires every night, but `check` is skipped until the repository variable
 # NIGHTLY_ENABLED is "true"; manual runs always go through, so the whole thing can
 # be tested before it is ever scheduled.
 #
 # A nightly that rebuilds identical binaries is pure cost: when `main` has moved the
 # check job asks the compare API what changed and skips the product if *every* touched
-# path is CI or docs (.github/, docs/, *.md). Any doubt — API error, empty or truncated
-# file list — falls back to building, and `force: true` overrides everything.
+# path is docs or this workflow itself (docs/, *.md, .gitignore). Any doubt — API error,
+# empty or truncated file list — falls back to building, and `force: true` overrides
+# everything. `.github/` is NOT blanket-skipped: `_build.yml` is the build recipe (IDF
+# image tag, artifact name, Feishu args), so a change there must be re-verified.
+#
+# A red or cancelled build is retried on the next run even when `main` has not moved —
+# otherwise one transient failure leaves the board unbuilt until the next push.
 on:
   schedule:
     - cron: "0 19 * * *"
@@ -67,11 +74,14 @@ jobs:
           dry = os.environ.get("DRY_RUN") == "true"
           repo = os.environ["REPO"]
 
-          # A commit that only touches CI or docs cannot change the firmware, so it
-          # must not cost a full rebuild (2026-11-14: "retention-days: 3" moved main
-          # on three repos and the binary came out identical). Anything not listed
-          # here still rebuilds — ci/products.json included.
-          NON_SOURCE = re.compile(r"^(\.github/|docs/|.*\.md$|\.gitignore$)")
+          # A commit that only touches docs — or this workflow itself, which cannot change
+          # any binary — must not cost a full rebuild (2026-11-14: "retention-days: 3" moved
+          # main on three repos and the binary came out identical). Anything not listed here
+          # still rebuilds: ci/products.json, and _build.yml, which *is* the build recipe
+          # (IDF image tag, artifact name, Feishu args) and so must be re-verified.
+          NON_SOURCE = re.compile(
+              r"^(\.github/workflows/nightly-build\.yml|docs/|.*\.md$|\.gitignore$)"
+          )
 
           _cfg_cache = {}
 
@@ -126,14 +136,28 @@ jobs:
                   print(f"  {pid:<30} .  already running — skipped")
               elif wid not in last:
                   plan.append({"workflow": wf, "why": "never built"})
+              elif last[wid]["head_sha"] == main and last[wid]["conclusion"] == "success":
+                  print(f"  {pid:<30} =  attempted (success) — skipped")
               elif last[wid]["head_sha"] == main:
-                  print(f"  {pid:<30} =  attempted ({last[wid]['conclusion']}) — skipped")
+                  # Same commit, but the last attempt did not succeed (failure, cancelled,
+                  # timed_out…). Retry it: one transient red otherwise leaves the product
+                  # unbuilt until main moves again (2026-11-26 motor run 45769848836). This
+                  # branch must come *before* config_only(): comparing main...main reads as
+                  # "identical", so a red build would be reported as config-only forever.
+                  plan.append({"workflow": wf, "why": f"previous attempt {last[wid]['conclusion']}"})
               elif config_only(last[wid]["head_sha"], main):
                   print(f"  {pid:<30} =  config-only since {last[wid]['head_sha'][:7]} — skipped")
               else:
                   plan.append({"workflow": wf, "why": f"main moved since {last[wid]['head_sha'][:7]}"})
 
           print(f"  main {main[:7]} · {len(plan)} to build" + (" (dry run)" if dry else ""))
+          if not plan and not dry:
+              # A nightly that built nothing looks exactly like one that built everything:
+              # both are a 10-second green run. Say it in the run's annotations.
+              print(
+                  f"::warning::0 products to build — main {main[:7]} is already built "
+                  "(or docs-only since the last attempt)"
+              )
           for p in plan:
               print(f"    + {p['workflow']}  ({p['why']})")
           (tmp / "plan.json").write_text(json.dumps([] if dry else plan))
