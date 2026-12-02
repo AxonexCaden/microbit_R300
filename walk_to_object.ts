@@ -4,8 +4,8 @@
 // The camera answers yes/no and nothing else, so this asks three REGION questions about the same
 // object, one per part of the frame. Each is an ordinary "look for" pair — the object is just a
 // phrase the vision model can answer about, and the region is written into it. A yes at the right
-// edge means turn right, a yes at the left edge means turn left, a yes in the middle means the
-// object is in frame and roughly centred. No to all three means it is not in the frame at all, so
+// edge means turn right, a yes at the left edge means turn left, a yes away from the edges means
+// the object is in frame and roughly centred. No to all three means it is not in the frame at all, so
 // take one search step and look again.
 //
 // ARRIVAL: once the object is centred, one more question asks whether part of it is outside the
@@ -13,18 +13,23 @@
 // a tick. Asking it only when centred is what makes "cut off" mean CLOSE rather than merely
 // "standing at the side of the frame".
 //
+// STRAIGHT-LINE HOLD: forward does not use the named "move forward" block. The wheel motors are
+// not matched, so an open-loop step curves; walkStraight() drives in 120 ms timed segments and
+// steers against the micro:bit's compass heading, with a dead band and a capped correction. There
+// is no gyro on the board and the magnetometer is noisy near the R300's motors and speaker, so the
+// heading is filtered; calibrate the compass once before relying on it — see the tunables below.
+// The spoken cues were removed to make room for the compass driver.
+//
 //   A   — start walking (waits for the R300 link first; pressing early is fine)
 //   B   — stop: ends after the look it is in the middle of
 //   A+B — stop the wheels NOW, mid-move, from a different handler (the real emergency stop)
 //
-// The LED shows an ARROW for the move in progress: up = both wheels forward, right = the spin for a
-// turn right, left = the spin for a turn left. It is blank while the robot is stopped and looking,
-// so the matrix is a live statement of what the wheels are doing — an arrow means it is moving, in
-// that direction; blank means it is not.
+// The LED arrow was removed to make room for the compass driver; the matrix is blank while the
+// robot moves.
 //
 // ⚠️ THREE QUESTIONS, NOT ONE, and it is not padding: "touches the right edge" is an EDGE
 // condition, so a bottle right of centre but not touching the edge answers no to BOTH edge
-// questions — the same pair of answers as a bottle that is not there at all. Without the middle
+// questions — the same pair of answers as a bottle that is not there at all. Without the in-frame
 // question the robot drives forward into an empty room. Together the three do partition the frame.
 //
 // ⚠️ THE LONGEST QUESTION SETS THE OBJECT'S BUDGET. A target is capped at 32 bytes and the block
@@ -63,29 +68,47 @@ const TARGET = "bottle"
 // on whatever object that block named last, so none of these is retyped anywhere.
 const AT_RIGHT = TARGET + " touches right frame edge"    // 31 bytes with "bottle"
 const AT_LEFT = TARGET + " touches left frame edge"      // 30 bytes
-const CENTRED = TARGET + " in the middle"                // 20 bytes
+// Broader than "in the middle" on purpose: a bottle slightly off-centre must still count as
+// forward. With the strict phrasing the vision model answered no, the edge questions then ran,
+// and the robot turned while the bottle was clearly in front of it.
+const CENTRED = TARGET + " is away from the edge"        // 28 bytes
 // Arrival: part of the object is outside the photo, which is what "close" looks like. The suffix
 // is 24 bytes, inside the budget the right-edge question already sets.
 const ARRIVED = TARGET + " is cut off by the frame"      // 30 bytes with "bottle"
 
-// The four directions as names. Every move below is one of the extension's own blocks — "move
-// forward" / "move backward" / "move left" / "move right" — because the raw "drive rot … fwd …"
-// block is a two-number command that has to be right in both numbers, and a direction is what this
-// program actually decides.
+// The four directions as names. Forward is the heading-held walkStraight() below; turns are the
+// Custom Control "drive rot … fwd … for … ms" block with a short TURN_MS, because the named turn
+// blocks are fixed at a whole second and overshoot.
 const DIR_FORWARD = 0
 const DIR_LEFT = 1
 const DIR_RIGHT = 2
 
-// How far forward per decision. The direction blocks' own limits: forward takes 1-3 SECONDS, (3 is
-// the most the block will run) and a turn is a fixed TURN_MS with no field at all.
-// ⚠️ Driving is the answer for every look that finds the object, so the step is the LONGEST the
-// block allows: the robot should spend its time moving, not standing. A look still costs GAP_MS
-// plus the robot's own few seconds, so even at 3 s the loop stands still more than it drives — a
-// shorter step only makes that worse.
-// ⚠️ The turn is not symmetric: it is a whole second of spinning at full speed whatever the object
-// needs, so expect overshoot. The knobs are MOVE_SPEED / TURN_SPEED / TURN_MS inside r300_movement;
-// both speeds read 100 because below full these motors do not move the robot at all.
+// How far forward per decision. Three seconds, with the heading hold below keeping it straight.
+// The robot should spend its time moving, not standing: a look still costs GAP_MS plus the robot's
+// own few seconds, so even at 3 s the loop stands still more than it drives.
+// ⚠️ Turns do NOT use the named "move left/right" blocks: those are a fixed 1000 ms at full speed
+// whatever the object needs, which overshoots a small centring correction. This file uses the
+// Custom Control block with a shorter, tunable duration instead. Raise TURN_MS if the robot
+// under-turns; lower it if it still overshoots.
 const FORWARD_SECONDS = 3
+// Forward drive level, percent. The heading correction below is added on top of this, and the
+// motor board clamps each wheel at 100, so the correction can exceed the base on one side.
+const FORWARD_SPEED = 87
+const TURN_MS = 300
+
+// Straight-line hold. The two wheel motors are not matched, so an open-loop forward step curves.
+// Forward is driven in short timed segments, steering against the micro:bit's compass heading.
+// There is no gyro on the board, so the magnetometer is the only heading source — and it sits next
+// to the R300's motors and speaker, so the reading is filtered, small errors are ignored, and the
+// steer is capped.
+// ⚠️ Calibrate the compass once ("calibrate compass" under Input, then tilt the robot); the result
+// is stored on the board. Without it the heading can sit at a constant 0 and nothing corrects.
+// If the robot weaves, raise HEADING_DEADBAND or lower HEADING_KP. If it still curves, the
+// compass is too disturbed and the R300's gyro is the right sensor (it needs a firmware op).
+const STRAIGHT_STEP_MS = 120
+const HEADING_KP = 1.0          // rot percent per degree of heading error
+const HEADING_MAX_ROT = 30      // never steer harder than this while going forward
+const HEADING_DEADBAND = 3      // degrees; smaller errors are not worth chasing
 
 // ⚠️ The rest between looks, and it is load-bearing, not politeness. When the object is in frame
 // each question answers quickly, so the three above go out back to back — and R300 cannot take
@@ -95,6 +118,7 @@ const FORWARD_SECONDS = 3
 const GAP_MS = 1500
 
 let walking = false
+let compassHeading: number = -1
 
 input.onButtonPressed(Button.A, function () {
     if (walking) return
@@ -160,34 +184,60 @@ function walkToObject() {
     }
 }
 
-// One move, in one place, so the arrow and the wheels cannot disagree: the arrow is drawn from the
-// same direction passed to the block below it. The blocks are the extension's own, so a student can
-// drag the same three out of the toolbox and get the same motion.
-function moveIn(dir: number) {
-    showDirection(dir)
-    if (dir == DIR_FORWARD) r300_movement.moveForward(FORWARD_SECONDS)
-    else if (dir == DIR_LEFT) r300_movement.moveLeft()
-    else r300_movement.moveRight()
+// Filtered compass heading. Returns -1 when no usable reading is available. The 3:1 low-pass is
+// deliberately heavy: the R300's motors make the raw value jump, and a jumpy heading is worse than
+// a slow one for this loop.
+function readHeading(): number {
+    const raw = input.compassHeading()
+    if (raw < 0) return -1
+    if (compassHeading < 0) {
+        compassHeading = raw
+    } else {
+        // Unwrap before averaging: 359 and 0 are one degree apart, not 359.
+        let h = raw
+        if (h - compassHeading > 180) h -= 360
+        else if (h - compassHeading < -180) h += 360
+        compassHeading = (compassHeading * 3 + h) / 4
+        if (compassHeading < 0) compassHeading += 360
+        else if (compassHeading >= 360) compassHeading -= 360
+    }
+    return compassHeading
 }
 
-// The direction arrow: up for forward, left and right for the two turns. ⚠️ Drawn with led.plot
-// rather than an icon block: IconNames' arrow members are not used anywhere else in this extension,
-// and a name that does not exist fails the build; pixels cannot.
-function showDirection(dir: number) {
-    basic.clearScreen()
-    if (dir == DIR_FORWARD) {
-        led.plot(2, 0)
-        led.plot(1, 1); led.plot(2, 1); led.plot(3, 1)
-        led.plot(2, 2); led.plot(2, 3); led.plot(2, 4)
-    } else if (dir == DIR_LEFT) {
-        led.plot(0, 2)
-        led.plot(1, 1); led.plot(1, 2); led.plot(1, 3)
-        led.plot(2, 2); led.plot(3, 2); led.plot(4, 2)
-    } else {                                         // DIR_RIGHT is the only one left
-        led.plot(4, 2)
-        led.plot(3, 1); led.plot(3, 2); led.plot(3, 3)
-        led.plot(2, 2); led.plot(1, 2); led.plot(0, 2)
+// Drive forward for `seconds`, holding the heading captured at the start. The wheels never stop:
+// each segment is a timed move whose rot is the heading correction, refreshed every
+// STRAIGHT_STEP_MS. B/A+B clear `walking`; the loop then stops the wheels and returns.
+function walkStraight(seconds: number) {
+    compassHeading = -1
+    // ⚠️ NOT "target": the Blocks editor matches variables case-insensitively and would merge it
+    // into TARGET (the object name, a string), turning this into a string variable.
+    const headingTarget = readHeading()
+    const deadline = control.millis() + seconds * 1000
+    while (walking && control.millis() < deadline) {
+        let rot = 0
+        const h = readHeading()
+        if (headingTarget >= 0 && h >= 0) {
+            let err = headingTarget - h
+            if (err > 180) err -= 360
+            if (err < -180) err += 360
+            if (Math.abs(err) > HEADING_DEADBAND) {
+                rot = r300.clamp(Math.round(err * HEADING_KP), -HEADING_MAX_ROT, HEADING_MAX_ROT)
+            }
+        }
+        // The timed move outlasts the loop period, so the next segment replaces it before the
+        // motor board's deadline and the wheels never pause between corrections.
+        r300_movement.startDrive(rot, FORWARD_SPEED, STRAIGHT_STEP_MS + 40)
+        basic.pause(STRAIGHT_STEP_MS)
     }
+    r300_movement.stop()
+}
+
+// One move, in one place. Forward is the heading-held walkStraight(); turns are the Custom Control
+// block with the short TURN_MS. The LED arrow was removed to free flash for the compass.
+function moveIn(dir: number) {
+    if (dir == DIR_FORWARD) walkStraight(FORWARD_SECONDS)
+    else if (dir == DIR_LEFT) r300_movement.drive(-100, 0, TURN_MS)
+    else r300_movement.drive(100, 0, TURN_MS)
 }
 
 // One look: ask about a region, then wait for the verdict about that same question.

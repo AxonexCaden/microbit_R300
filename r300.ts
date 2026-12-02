@@ -683,6 +683,26 @@ namespace r300_movement {
         basic.pause(ms)
     }
 
+    /**
+     * The same command as "drive rot … fwd … for … ms", but it returns as soon as R300 accepts it
+     * instead of waiting for the move to finish. Use it when the program has to keep doing
+     * something while the wheels turn — a compass correction loop, a display update. The motor
+     * board stops the wheels itself at the end of ms, and a later drive / start driving command
+     * replaces this one.
+     */
+    //% blockId=r300_movement_start block="start driving rot %rot fwd %fwd for %ms ms"
+    //% rot.min=-100 rot.max=100 rot.defl=0
+    //% fwd.min=-100 fwd.max=100 fwd.defl=50
+    //% ms.min=1 ms.max=3000 ms.defl=1000
+    //% weight=9
+    //% group="Custom Control"
+    export function startDrive(rot: number, fwd: number, ms: number): void {
+        rot = r300.clamp(Math.round(rot), -100, 100)
+        fwd = r300.clamp(Math.round(fwd), -100, 100)
+        ms = r300.clamp(Math.round(ms), 1, 3000)
+        r300.motor(rot, fwd, ms)
+    }
+
     // Seconds -> the millisecond window R300's motor board takes. Rounded first, then clamped:
     // the clamp must be the LAST step, or rounding a boundary value could push it back out of
     // range. Keep the bounds in step with the //% values above. The floor is 1 ms, not 0: a
