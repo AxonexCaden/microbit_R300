@@ -18,6 +18,9 @@
 // steers against the micro:bit's compass heading, with a dead band and a capped correction. There
 // is no gyro on the board and the magnetometer is noisy near the R300's motors and speaker, so the
 // heading is filtered; calibrate the compass once before relying on it — see the tunables below.
+// ⚠️ MOUNTING: the board is vertical, LED/buttons backward and the USB port up, so board +Y is
+// vertical and input.compassHeading() cannot be used; readHeading() derives the forward heading
+// from the horizontal X/Z axes instead.
 // The spoken cues were removed to make room for the compass driver.
 //
 //   A   — start walking (waits for the R300 link first; pressing early is fine)
@@ -91,9 +94,11 @@ const DIR_RIGHT = 2
 // Custom Control block with a shorter, tunable duration instead. Raise TURN_MS if the robot
 // under-turns; lower it if it still overshoots.
 const FORWARD_SECONDS = 3
-// Forward drive level, percent. The heading correction below is added on top of this, and the
-// motor board clamps each wheel at 100, so the correction can exceed the base on one side.
-const FORWARD_SPEED = 87
+// Forward drive level, percent. These motors do not move below ~85%, so this stays at full: the
+// heading correction is the only thing that reduces a wheel, and the outer wheel must keep the
+// robot moving while the inner one slows or stalls into a pivot.
+const FORWARD_SPEED = 100
+const CORRECTION_SPEED = 100    // same as forward on purpose; slowing the drive stalls both wheels
 const TURN_MS = 300
 
 // Straight-line hold. The two wheel motors are not matched, so an open-loop forward step curves.
@@ -106,9 +111,9 @@ const TURN_MS = 300
 // If the robot weaves, raise HEADING_DEADBAND or lower HEADING_KP. If it still curves, the
 // compass is too disturbed and the R300's gyro is the right sensor (it needs a firmware op).
 const STRAIGHT_STEP_MS = 120
-const HEADING_KP = 1.0          // rot percent per degree of heading error
-const HEADING_MAX_ROT = 30      // never steer harder than this while going forward
-const HEADING_DEADBAND = 3      // degrees; smaller errors are not worth chasing
+const HEADING_KP = 2.0          // rot percent per degree; higher corrects harder, too high weaves
+const HEADING_MAX_ROT = 50      // never steer harder than this; the outer wheel is already at 100
+const HEADING_DEADBAND = 10     // degrees; the compass is not responsive below this, so ignore it
 
 // ⚠️ The rest between looks, and it is load-bearing, not politeness. When the object is in frame
 // each question answers quickly, so the three above go out back to back — and R300 cannot take
@@ -184,12 +189,25 @@ function walkToObject() {
     }
 }
 
-// Filtered compass heading. Returns -1 when no usable reading is available. The 3:1 low-pass is
-// deliberately heavy: the R300's motors make the raw value jump, and a jumpy heading is worse than
-// a slow one for this loop.
+// Filtered heading of the robot's FORWARD axis. The 3:1 low-pass is deliberately heavy: the R300's
+// motors make the raw value jump, and a jumpy heading is worse than a slow one for this loop.
+//
+// ⚠️ MOUNTING. The board is vertical in the chassis: the LED matrix and buttons face BACKWARD and
+// the micro-USB port faces UP. So board +Y (the axis input.compassHeading() reports) points at the
+// ceiling, which makes that API useless here, while +Z points backward and +X points RIGHT — both
+// horizontal. Reading a display that faces backward means standing behind the robot and looking
+// forward, so +X is on the ROBOT'S right: the field's left component is -mx, not +mx.
+//
+// Headings are compass-style: 0 = pointing north, 90 = east, so they rise clockwise. Forward is -Z,
+// hence atan2(-mx, -mz). ⚠️ A sign error here is invisible until the robot moves: the heading runs
+// backwards, so the steer drives INTO the drift instead of out of it. If the board is ever
+// remounted, re-derive this from the mounting; do not copy the formula.
 function readHeading(): number {
-    const raw = input.compassHeading()
-    if (raw < 0) return -1
+    const mx = input.magneticForce(Dimension.X)   // horizontal, robot-RIGHT (display faces back)
+    const mz = input.magneticForce(Dimension.Z)   // horizontal, board-backward
+    if (mx == 0 && mz == 0) return -1             // no usable field
+    let raw = Math.atan2(-mx, -mz) * 180 / Math.PI
+    if (raw < 0) raw += 360
     if (compassHeading < 0) {
         compassHeading = raw
     } else {
@@ -215,6 +233,7 @@ function walkStraight(seconds: number) {
     const deadline = control.millis() + seconds * 1000
     while (walking && control.millis() < deadline) {
         let rot = 0
+        let fwd = FORWARD_SPEED
         const h = readHeading()
         if (headingTarget >= 0 && h >= 0) {
             let err = headingTarget - h
@@ -222,11 +241,12 @@ function walkStraight(seconds: number) {
             if (err < -180) err += 360
             if (Math.abs(err) > HEADING_DEADBAND) {
                 rot = r300.clamp(Math.round(err * HEADING_KP), -HEADING_MAX_ROT, HEADING_MAX_ROT)
+                fwd = CORRECTION_SPEED
             }
         }
         // The timed move outlasts the loop period, so the next segment replaces it before the
         // motor board's deadline and the wheels never pause between corrections.
-        r300_movement.startDrive(rot, FORWARD_SPEED, STRAIGHT_STEP_MS + 40)
+        r300_movement.startDrive(rot, fwd, STRAIGHT_STEP_MS + 40)
         basic.pause(STRAIGHT_STEP_MS)
     }
     r300_movement.stop()
