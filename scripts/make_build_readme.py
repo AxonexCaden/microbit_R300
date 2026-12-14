@@ -67,16 +67,18 @@ def main() -> int:
     body = [
         f"Release {release} (UTC+8)",
         "",
+        # Feishu's markdown preview collapses unindented lines into one paragraph,
+        # so every field is a real list item.
         "Git:",
-        f"  Branch  : {branch}",
-        f"  Commit  : {commit}",
-        f"  Title   : {title}",
+        f"- Branch  : {branch}",
+        f"- Commit  : {commit}",
+        f"- Title   : {title}",
         "",
         heading,
     ]
-    body += [f"  - {line}" for line in lines] or ["  - (no commits)"]
+    body += [f"- {line}" for line in lines] or ["- (no commits)"]
     body += ["", f"Products this run ({len(products)}):"]
-    body += [f"  - {p}" for p in products]
+    body += [f"- {p}" for p in products]
     body.append("")
     pathlib.Path(args.out).write_text("\n".join(body), encoding="utf-8")
     print(
