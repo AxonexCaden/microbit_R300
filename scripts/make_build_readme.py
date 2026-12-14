@@ -6,20 +6,22 @@ Says what changed since the last successful build of the products in that folder
     Release 2026-12-15 03:00 (UTC+8)
 
     Git:
-      Branch  : main
-      Commit  : 4a1bc6f
-      Title   : [emotion-display] fix(gif): ...
+    - Branch  : main
+    - Commit  : 4a1bc6f
+    - Title   : [emotion-display] fix(gif): ...
 
-    Changes since ef0303b (2026-12-12 03:12, last successful build):
-      - 4a1bc6f  [emotion-display] fix(gif): ...
+    Changes:
+    - 2026-12-14 18:09  78614791  Merge remote-tracking branch 'origin/main' ...
+    - 2026-12-14 18:02  e8f0ea10  fix(ci): Render the readme Git block ...
 
     Products this run (3):
-      - ed-pengu
-      - ...
+    - ed-pengu
+    - ...
 
-No SHA256: the nightly writes this before the builds run, so it has no binaries to
-hash — the uploaded names already carry the stamp and the repo tag. Run it in a full
-checkout (fetch-depth: 0) so `git log <since>..HEAD` has the history.
+Newest first, every commit with its own time. No SHA256: the nightly writes this
+before the builds run, so it has no binaries to hash — the uploaded names already
+carry the stamp and the repo tag. Run it in a full checkout (fetch-depth: 0) so
+`git log <since>..HEAD` has the history.
 """
 
 import argparse
@@ -30,11 +32,28 @@ import subprocess
 import sys
 
 TZ = datetime.timezone(datetime.timedelta(hours=8), "UTC+8")
+# `format-local` needs the process timezone; runners are UTC.
+GIT_ENV = dict(os.environ, TZ="Asia/Hong_Kong")
+LOG_FORMAT = "--format=%h%x00%ad%x00%s"
+LOG_DATE = "--date=format-local:%Y-%m-%d %H:%M"
 
 
-def git(*args: str) -> str:
-    out = subprocess.run(["git", *args], capture_output=True, text=True, check=True)
+def git(*args: str, env=None) -> str:
+    out = subprocess.run(["git", *args], capture_output=True, text=True, check=True, env=env)
     return out.stdout.strip()
+
+
+def entries(since: str):
+    """`<time>  <sha>  <subject>` per commit, newest first."""
+    span = f"{since}..HEAD" if since else "-1"
+    raw = git("log", LOG_DATE, LOG_FORMAT, span, env=GIT_ENV)
+    lines = []
+    for row in raw.splitlines():
+        parts = row.split("\x00")
+        if len(parts) == 3:
+            sha, when, subject = parts
+            lines.append(f"{when}  {sha}  {subject}")
+    return lines
 
 
 def main() -> int:
@@ -42,7 +61,7 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--products", required=True, help="comma separated product ids")
     ap.add_argument("--since", default="", help="last successful build sha; blank = first build")
-    ap.add_argument("--since-when", default="", help="when that build ran, UTC+8")
+    ap.add_argument("--since-when", default="", help="unused, kept for older callers")
     ap.add_argument("--release", default="", help="UTC+8 'YYYY-MM-DD HH:MM'; default now")
     args = ap.parse_args()
 
@@ -52,16 +71,7 @@ def main() -> int:
     commit = git("rev-parse", "--short", "HEAD")
     title = git("log", "-1", "--format=%s")
     products = [p.strip() for p in args.products.split(",") if p.strip()]
-
-    if args.since:
-        # oldest first: the list reads as a changelog
-        log = git("log", "--reverse", "--format=%h  %s", f"{args.since}..HEAD")
-        lines = [line for line in log.splitlines() if line.strip()]
-        when = f" ({args.since_when}, last successful build)" if args.since_when else ""
-        heading = f"Changes since {args.since[:7]}{when}:"
-    else:
-        lines = [f"{commit}  {title}"]
-        heading = "Changes since (first build):"
+    lines = entries(args.since)
 
     release = args.release or datetime.datetime.now(TZ).strftime("%Y-%m-%d %H:%M")
     body = [
@@ -74,7 +84,7 @@ def main() -> int:
         f"- Commit  : {commit}",
         f"- Title   : {title}",
         "",
-        heading,
+        "Changes:",
     ]
     body += [f"- {line}" for line in lines] or ["- (no commits)"]
     body += ["", f"Products this run ({len(products)}):"]
