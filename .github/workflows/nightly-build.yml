@@ -45,10 +45,11 @@ jobs:
     outputs:
       plan: ${{ steps.decide.outputs.plan }}
     steps:
+      # Full history: the release readme lists `git log <since>..HEAD` and the upload
+      # helper lives in scripts/ (2026-12-14).
       - uses: actions/checkout@v5
         with:
-          sparse-checkout: ci
-          sparse-checkout-cone-mode: false
+          fetch-depth: 0
 
       - name: Who still needs building?
         id: decide
@@ -67,7 +68,7 @@ jobs:
           # State is per product because every product has its own workflow: the
           # last completed run of build-<id>.yml *is* that product's attempt.
           python3 - "$main" "$RUNNER_TEMP" <<'PY'
-          import json, os, pathlib, re, subprocess, sys
+          import datetime, json, os, pathlib, re, subprocess, sys
 
           main, tmp = sys.argv[1], pathlib.Path(sys.argv[2])
           force = os.environ.get("FORCE") == "true"
@@ -115,13 +116,17 @@ jobs:
           by_file = {w["path"].split("/")[-1]: w["id"] for w in json.loads((tmp / "workflows.json").read_text())["workflows"]}
 
           busy_states = {"queued", "in_progress", "waiting", "requested", "pending"}
-          last, busy = {}, set()
-          for run in json.loads((tmp / "runs.json").read_text())["workflow_runs"]:  # newest first
+          runs = json.loads((tmp / "runs.json").read_text())["workflow_runs"]   # newest first
+          last, last_success, busy = {}, {}, set()
+          for run in runs:
               wid = run["workflow_id"]
               if run["status"] in busy_states:
                   busy.add(wid)
-              elif run["status"] == "completed" and wid not in last:
-                  last[wid] = run
+              elif run["status"] == "completed":
+                  if wid not in last:
+                      last[wid] = run
+                  if run.get("conclusion") == "success" and wid not in last_success:
+                      last_success[wid] = run
 
           plan = []
           for pid in products:
@@ -160,10 +165,65 @@ jobs:
               )
           for p in plan:
               print(f"    + {p['workflow']}  ({p['why']})")
+
+          # One readme for the folder this repo fills. `since` is the OLDEST
+          # last-successful build among tonight's products - the point from which
+          # nobody has the commits yet; a product that never succeeded falls back to
+          # "(first build)" (HEAD only).
+          readmes = []
+          if plan:
+              pids = [p["workflow"][len("build-"):-len(".yml")] for p in plan]
+              since, when = "", ""
+              wids = [by_file.get(f"build-{pid}.yml") for pid in pids]
+              if all(w in last_success for w in wids):
+                  oldest = min((last_success[w] for w in wids), key=lambda r: r["created_at"])
+                  since = oldest["head_sha"]
+                  stamp = datetime.datetime.fromisoformat(oldest["created_at"].replace("Z", "+00:00"))
+                  when = (stamp + datetime.timedelta(hours=8)).strftime("%Y-%m-%d %H:%M")
+              readmes.append({"tag": "MB", "folder": "mb", "products": pids,
+                              "since": since, "since_when": when})
+
           (tmp / "plan.json").write_text(json.dumps([] if dry else plan))
+          (tmp / "readme.json").write_text(json.dumps([] if dry else readmes))
           PY
 
           echo "plan=$(cat "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
+          echo "readme=$(cat "$RUNNER_TEMP/readme.json")" >> "$GITHUB_OUTPUT"
+
+      # <stamp>_MB_readme.md next to the hex files: branch/commit/git log + products.
+      # A failed readme must not fail the nightly.
+      - name: Release readme to Feishu
+        if: steps.decide.outputs.readme != '[]'
+        env:
+          READMES: ${{ steps.decide.outputs.readme }}
+          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+          FEISHU_FOLDER_TOKEN: ${{ secrets.FEISHU_FOLDER_TOKEN }}
+          FOLDER_MB: ${{ secrets.FEISHU_FOLDER_MB }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check requests
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, sys
+
+          for r in json.loads(os.environ["READMES"]):
+              folder = os.environ.get("FOLDER_MB", "")
+              if not folder:
+                  print(f"::warning::no folder secret for {r['tag']} - readme not uploaded")
+                  continue
+              subprocess.run([sys.executable, "scripts/make_build_readme.py",
+                              "--out", "readme.md",
+                              "--products", ",".join(r["products"]),
+                              "--since", r["since"],
+                              "--since-when", r["since_when"]], check=True)
+              print(pathlib.Path("readme.md").read_text(encoding="utf-8"))
+              env = dict(os.environ, FEISHU_FOLDER_MB=folder)
+              code = subprocess.run([sys.executable, "scripts/upload_to_feishu.py", "--strict",
+                                     "upload", "--stamp", "--repo-tag", r["tag"], "readme.md"],
+                                    env=env).returncode
+              if code != 0:
+                  print(f"::warning::readme upload failed for {r['tag']} (exit {code})")
+          PY
 
       - name: Summary
         if: always()
