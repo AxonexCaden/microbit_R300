@@ -14,8 +14,9 @@ name: Nightly build
 # everything. `.github/` is NOT blanket-skipped: `_build.yml` is the build recipe (IDF
 # image tag, artifact name, Feishu args), so a change there must be re-verified.
 #
-# A red or cancelled build is retried on the next run even when `main` has not moved —
-# otherwise one transient failure leaves the board unbuilt until the next push.
+# A red or cancelled build is NOT retried on the next run (2026-12-15): only a new
+# commit on main, `force: true`, or a manual dispatch rebuilds it. The Feishu upload
+# inside a build still retries once.
 on:
   schedule:
     - cron: "0 19 * * *"
@@ -141,15 +142,13 @@ jobs:
                   print(f"  {pid:<30} .  already running — skipped")
               elif wid not in last:
                   plan.append({"workflow": wf, "why": "never built"})
-              elif last[wid]["head_sha"] == main and last[wid]["conclusion"] == "success":
-                  print(f"  {pid:<30} =  attempted (success) — skipped")
               elif last[wid]["head_sha"] == main:
-                  # Same commit, but the last attempt did not succeed (failure, cancelled,
-                  # timed_out…). Retry it: one transient red otherwise leaves the product
-                  # unbuilt until main moves again (2026-11-26 motor run 45769848836). This
-                  # branch must come *before* config_only(): comparing main...main reads as
-                  # "identical", so a red build would be reported as config-only forever.
-                  plan.append({"workflow": wf, "why": f"previous attempt {last[wid]['conclusion']}"})
+                  # Already attempted this commit — a red build is NOT retried (2026-12-15).
+                  # Only a new commit on main, `force: true`, or a manual dispatch rebuilds
+                  # it. This branch must come *before* config_only(): comparing main...main
+                  # reads as "identical", so a red build would be reported as config-only
+                  # forever.
+                  print(f"  {pid:<30} =  attempted ({last[wid]['conclusion']}) — skipped")
               elif config_only(last[wid]["head_sha"], main):
                   print(f"  {pid:<30} =  config-only since {last[wid]['head_sha'][:7]} — skipped")
               else:
