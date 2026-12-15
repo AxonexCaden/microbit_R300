@@ -80,9 +80,12 @@ jobs:
           # any binary — must not cost a full rebuild (2026-11-14: "retention-days: 3" moved
           # main on three repos and the binary came out identical). Anything not listed here
           # still rebuilds: ci/products.json, and _build.yml, which *is* the build recipe
-          # (IDF image tag, artifact name, Feishu args) and so must be re-verified.
+          # (IDF image tag, artifact name, Feishu args) and so must be re-verified. The
+          # release readme / upload / docs helpers never reach the firmware either
+          # (2026-12-15).
           NON_SOURCE = re.compile(
-              r"^(\.github/workflows/nightly-build\.yml|docs/|.*\.md$|\.gitignore$)"
+              r"^(\.github/workflows/nightly-build\.yml|docs/|.*\.md$|\.gitignore$"
+              r"|scripts/(make_build_readme|upload_to_feishu|check_docs|issue_index)\.py$)"
           )
 
           _cfg_cache = {}
