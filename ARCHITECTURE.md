@@ -480,9 +480,9 @@ This repository is itself a MakeCode extension.
 | `pxt.json` | Extension manifest |
 | `protocol.ts` | Protocol layer: checksum, envelope, replies |
 | `r300.ts` | The block groups and the `r300` API; connects at power-up |
-| `demo_dance_video.ts` | The current `testFiles` entry — the dance demo, compiled into the hex |
+| `demo_dance_video.ts` | The dance demo |
 | `test_2.ts` · `test_mcp_high_five.ts` | Bench demos, copied into MakeCode by hand |
-| `bench_all.ts` | Quick bench loop: 4 modes over the main R300 ops — A next mode (leg+arm, emotion, photo, dance), B stop |
+| `bench_all.ts` | The current `testFiles` entry — quick bench loop: 4 modes over the main R300 ops — A next mode (leg+arm, emotion, photo, dance), B stop |
 | `test_all.ts` | Full bench sweep: every student-facing block (30 blocks, 46 steps) with a pass/fail summary — put it in `testFiles` to compile |
 | `factory_test_button_emotion_tof.ts` | R300 Pengu factory micro:bit program: A/B face stepping plus the `tof_get` handler (9.13) the factory page polls |
 | `tof_sensor.ts` | VL53L0X bench; registers the `tof_get` op (9.13) so R300 can poll the cached reading |

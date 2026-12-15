@@ -12,7 +12,7 @@
         "r300.ts"
     ],
     "testFiles": [
-        "demo_dance_video.ts"
+        "bench_all.ts"
     ],
     "public": true,
     "supportedTargets": [

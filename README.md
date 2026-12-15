@@ -122,7 +122,8 @@ pxt build                                    # → built/binary.hex
 (`https://94338025.xyz/companion-build-form/`). The run uses the same
 `scripts/custom_release.py` entry point, uploads the hex to the GitHub artifact **and**
 to the **`CompanionRobots/microbit R300` subfolder** of the shared Feishu Drive folder
-as `<stamp>_MB_r300_v<version>.hex`. Set that subfolder with the repo secret
+as `<stamp>_MB_<program>.hex` (e.g. `<stamp>_MB_bench_all.hex`, `<program>` = the `testFiles`
+file's stem). Set that subfolder with the repo secret
 **`FEISHU_FOLDER_MB`**; without the secret the upload falls back to the root folder
 (`FEISHU_FOLDER_TOKEN`) and prints one `[warn]`. The same fallback covers a subfolder
 the app cannot use — Feishu answers `1061043` when the app is not a collaborator — and
@@ -158,13 +159,13 @@ install is needed.
     npm ci
     npm install -g pxt
 
-2. **Build** — exit 0 gives `releases/r300_v<version>.hex` (also `built/binary.hex`):
+2. **Build** — exit 0 gives `releases/bench_all.hex` (also `built/binary.hex`):
 
-    python3 scripts/custom_release.py --name r300
+    python3 scripts/custom_release.py
 
 3. **Flash** — the board mounts at `/run/media/<user>/MICROBIT`:
 
-    cp releases/r300_v<version>.hex /run/media/<user>/MICROBIT/
+    cp releases/bench_all.hex /run/media/<user>/MICROBIT/
 
 `custom_release.py` is the same entry point CI uses: it writes the
 `node_modules/pxtcli.json` local-target marker, runs `pxt install` for

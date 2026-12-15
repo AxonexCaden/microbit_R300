@@ -59,7 +59,8 @@ jobs:
           IN_PRODUCTS: ${{ inputs.products }}
         run: |
           set -euo pipefail
-          # 白名單同 --name 都嚟自 ci/products.json —— 加一個產品只改一行，唔使改 workflow。
+          # 白名單嚟自 ci/products.json —— 加一個產品只改一行，唔使改 workflow。
+          # --name 由 custom_release.py 自動跟 pxt.json testFiles[0] 嘅檔名（bench_all.ts → bench_all.hex）。
           printf '%s' "$IN_PRODUCTS" | tr ',' '\n' \
             | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | { grep -v '^$' || true; } \
             | { cat; } > /tmp/picked.txt
@@ -107,7 +108,7 @@ jobs:
         run: |
           set -euo pipefail
           set -o pipefail
-          python3 scripts/custom_release.py --name r300 --json | tee /tmp/meta.json
+          python3 scripts/custom_release.py --json | tee /tmp/meta.json
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, pathlib
           meta = json.loads(pathlib.Path("/tmp/meta.json").read_text(encoding="utf-8").strip().splitlines()[-1])
@@ -153,4 +154,12 @@ jobs:
           done
           [ -n "$PY" ] || { echo "::error::no python can import requests (pip install failed)"; exit 1; }
           echo "python: $PY"
-          "$PY" scripts/upload_to_feishu.py --strict upload --stamp releases/*.hex
+          # 失敗即再試一次：Feishu 5xx / 讀取超時重試就會過；同 CR / ED 一樣嘅一次 retry。
+          upload() {
+            "$PY" scripts/upload_to_feishu.py --strict upload --stamp releases/*.hex
+          }
+          if ! upload; then
+            echo "::warning::Feishu upload failed - retrying once in 20 s"
+            sleep 20
+            upload
+          fi

@@ -6,7 +6,8 @@
 
 Every run takes the machine-wide build lock, so an ESP-IDF build in another
 repo cannot collide with it. `pxt build` compiles pxt.json `files` and
-`testFiles` into one program; the artifact is `releases/<name>_v<version>.hex`.
+`testFiles` into one program; the artifact is `releases/<name>.hex`, where `<name>` is
+the program file's stem (the `testFiles[0]` file, e.g. `bench_all.ts` -> `bench_all.hex`).
 """
 from __future__ import annotations
 
@@ -95,14 +96,17 @@ def main() -> int:
         default="all",
         help="'all' (default); kept for CLI parity with the other repos",
     )
-    ap.add_argument("--name", help="artifact base name (default: repo folder name)")
+    ap.add_argument("--name", help="artifact base name (default: the testFiles program file name)")
     ap.add_argument("--json", action="store_true", help="one-line JSON on stdout instead of the field list")
     ap.add_argument("--list", action="store_true", help="show the program files and exit")
     args = ap.parse_args()
 
     meta = pxt_json()
     version = meta.get("version", "0.0.0")
-    name = args.name or ROOT.name
+    # The artifact follows the program file pxt builds (pxt.json testFiles[0]):
+    # bench_all.ts -> bench_all.hex, so the Feishu name is <stamp>_MB_bench_all.hex.
+    program = Path((meta.get("testFiles") or [""])[0]).stem
+    name = args.name or program or ROOT.name
 
     if args.list:
         out = {
@@ -142,7 +146,7 @@ def main() -> int:
 
     out_dir = ROOT / "releases"
     out_dir.mkdir(exist_ok=True)
-    dst = out_dir / f"{name}_v{version}.hex"
+    dst = out_dir / f"{name}.hex"
     shutil.copyfile(src, dst)
 
     result = {
