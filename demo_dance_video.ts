@@ -156,8 +156,8 @@ let danceStart = 0
 // 🔴 It returns NOTHING, so it must be called as a STATEMENT. `if (at(128)) …` compiles
 // (undefined is falsy) and silently skips everything after it — that bug shipped once and the
 // robot just stood there, face unchanged, for the whole song.
-// ⚠️ No `stopped` check either: nothing here ends a routine early (the A+B stop lives in
-// r300_demo.ts), and that hook plus its flag cost flash the program does not have.
+// ⚠️ No `stopped` check either: nothing here ends a routine early, and that hook plus its flag
+// cost flash the program does not have.
 function at(timeMs: number): void {
     const wait = danceStart + timeMs - control.millis()
     if (wait > 0) basic.pause(wait)
@@ -299,8 +299,7 @@ function performActiveSummerDance(): void {
 // ═════════════════════════════════════════════════════════════════════════════
 
 // dancing — the re-entry guard both handlers above read. There is no stop flag any more: the
-// A+B stop that would set one lives in r300_demo.ts, and the flag cost flash nothing in this
-// demo ever used.
+// flag cost flash and nothing in this demo ever used it.
 let dancing = false
 // Wait for the handshake before the button does anything (the radio handler above does NOT
 // wait — see its note): R300 ignores the link for about ten seconds after power-up, and a
