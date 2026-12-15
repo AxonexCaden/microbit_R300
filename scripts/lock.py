@@ -39,8 +39,11 @@ print(
     file=sys.stderr,
     flush=True,
 )
+# The wrapped command must not take the same lock again: custom_release.py skips its own
+# acquire() only when this is set, so without it a `lock.py 'custom_release.py'` deadlocks.
+env = dict(os.environ, BUILD_LOCK_HELD="1")
 try:
-    rc = subprocess.call(["bash", "-c", sys.argv[1]])
+    rc = subprocess.call(["bash", "-c", sys.argv[1]], env=env)
 finally:
     print("[lock] released", file=sys.stderr, flush=True)
 sys.exit(rc)

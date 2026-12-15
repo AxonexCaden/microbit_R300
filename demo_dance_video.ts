@@ -20,7 +20,7 @@
 //      separate hardware, so nothing forces them to take turns — see the note above the
 //      routine for why that needs r300.motor() and not r300_movement.drive().
 //   4) TWO BUTTONS, TWO DANCES. A runs this file's ActiveSummer routine; B hands the bduck
-//      choreography to R300 itself (`bduck_dance_set`) and puts the custom1 face on the
+//      choreography to R300 itself (`dance_set`) and puts the custom1 face on the
 //      monitor while it runs, so its 88 beats never enter this program — a local copy would
 //      not fit in the few dozen bytes of flash left over. There is nothing left here that
 //      drives bduck move by move: the beatmap is R300's, and that op is how it runs it.
@@ -40,7 +40,7 @@
 //
 // ⚠️ That is ActiveSummer's table ONLY. bduck has its own and a different shape (129 BPM,
 // velocity events, not one timed move per beat), and it never enters this program — R300
-// plays it whole when bduck_dance_set arrives.
+// plays it whole when dance_set arrives.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // One dance at a time — the re-entry guard, shared by both buttons (leaders) and the radio
@@ -52,7 +52,7 @@
 // B — bduck, danced by R300 itself: 88 beats, no music, under the custom1 face.
 // ⚠️ No local routine here on purpose — the beatmap would not fit in the flash this program has
 // left, and R300 already holds it. There is no block for this op, so it goes out through the raw
-// send(); the payload is exactly what the firmware's bduck_dance_set expects (R300_README.md 3.6).
+// send(); the payload is exactly what the firmware's dance_set expects (R300_README.md 3.6).
 // ⚠️ R300 refuses it while anything else owns the chassis, and nothing reports the end, so the
 // 32 s below is this side's own estimate (the dance's last beat is at 30.998 s). It only holds
 // the guard so A cannot start on top of it — it does not stop the robot.
@@ -63,7 +63,7 @@ function danceBduck(): void {
     if (dancing) return
     dancing = true
     r300.emoji(r300.Emoji.Custom1)
-    r300.send("bduck_dance_set", "{\"on\":1}")
+    r300.send("dance_set", "{\"on\":1}")
     // The arms join the dance: up, two alternating swings, then back down. The wheels run
     // from R300's beatmap for the whole 32 s, so these pauses only time the HANDS — their sum
     // must stay at 32000 or the re-entry guard releases early.
@@ -294,7 +294,7 @@ function performActiveSummerDance(): void {
 
 // ═════════════════════════════════════════════════════════════════════════════
 // The bduck dance is NOT in this file — R300 runs it. Nothing here drives bduck move by move:
-// the 88 beats stay in R300's firmware and `bduck_dance_set` is the only handle this program
+// the 88 beats stay in R300's firmware and `dance_set` is the only handle this program
 // has on them (this file alone has only a few dozen bytes of flash to spare).
 // ═════════════════════════════════════════════════════════════════════════════
 
